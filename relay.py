@@ -1,0 +1,305 @@
+"""Local settings, dependency checks and child processes for Studio Relay."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+VERSION = "0.1.0"
+NAME = "Studio Relay"
+APP_ID = "io.github.Cephalode.StudioRelay"
+VINEGAR_ID = "org.vinegarhq.Vinegar"
+FLATHUB = f"https://flathub.org/repo/appstream/{VINEGAR_ID}.flatpakref"
+PROJECT = "default.project.json"
+PORT = 34872
+SANDBOX = os.environ.get("FLATPAK_ID") == APP_ID
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "studio-relay"
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def read_object(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class Library:
+    def __init__(self, config=CONFIG):
+        self.file = config / "studio-relay/settings.json"
+        data = read_object(
+            self.file if self.file.exists() else config / "rojo-studio-launcher/projects.json"
+        )
+        self.folders = []
+        for key in ("roots", "extra"):
+            items = data.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, str) and item and "\0" not in item:
+                        self.add(Path(item))
+        self.last = data.get("last")
+        self.developer = data.get("developer") is True
+        self.auto = data.get("auto") is True
+
+    def add(self, path):
+        path = path.expanduser().resolve()
+        if path not in self.folders:
+            self.folders.append(path)
+
+    def save(self):
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=self.file.parent, delete=False) as f:
+            json.dump(
+                {
+                    "roots": list(map(str, self.folders)),
+                    "last": self.last,
+                    "developer": self.developer,
+                    "auto": self.auto,
+                },
+                f,
+                indent=2,
+            )
+        os.replace(f.name, self.file)
+
+    def projects(self):
+        result = {}
+        skip = {"node_modules", "build", "dist", "target"}
+        for root in self.folders:
+            for folder, dirs, files in os.walk(root):
+                p = Path(folder)
+                if PROJECT in files:
+                    dirs.clear()
+                    data = read_object(p / PROJECT)
+                    if isinstance(data.get("tree"), dict):
+                        result[p] = str(data.get("name") or p.name)
+                elif len(p.relative_to(root).parts) >= 3:
+                    dirs.clear()
+                else:
+                    dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
+        return result
+
+
+def executable(name):
+    for directory in (".local/bin", ".rokit/bin", ".nix-profile/bin"):
+        path = HOME / directory / name
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return shutil.which(name)
+
+
+def flatpak():
+    if SANDBOX:
+        return ["flatpak-spawn", "--host", f"--directory={HOME}", "flatpak"]
+    path = shutil.which("flatpak")
+    return [path] if path else []
+
+
+def detect():
+    native = None if SANDBOX else executable("vinegar")
+    if native:
+        return [native]
+    cmd = flatpak()
+    if cmd:
+        try:
+            check = subprocess.run(
+                [*cmd, "info", VINEGAR_ID],
+                timeout=8,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if check.returncode == 0:
+                return [*cmd, "run", VINEGAR_ID]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return []
+
+
+def studio_command(backend, place=None, settings=False):
+    if not backend:
+        raise RuntimeError("Install Vinegar first.")
+    command = list(backend)
+    if settings:
+        return [*command, "manage"]
+    if place is not None:
+        if command[-1] == VINEGAR_ID:
+            # Share only the generated place directory for this particular launch.
+            command.insert(-1, f"--filesystem={place.parent}")
+        return [*command, "run", "Z:" + str(place).replace("/", "\\")]
+    return [*command, "run"]
+
+
+def tail(path):
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 24576))
+            return ANSI.sub("", f.read().decode("utf-8", "replace")).strip()
+    except OSError:
+        return ""
+
+
+class Session:
+    """Only retain handles to processes created by this window."""
+
+    def __init__(self, cache=CACHE):
+        self.cache = cache
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.backend = []
+        self.server = None
+        self.serving = None
+        self.studios = []
+
+    def log(self, name):
+        return self.cache / (name + ".log")
+
+    def run(self, args, cwd=None, log="task", timeout=120, append=False):
+        with self.log(log).open("ab" if append else "wb") as output:
+            result = subprocess.run(
+                args,
+                cwd=cwd,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                check=False,
+            )
+        if result.returncode:
+            raise RuntimeError(
+                f"{Path(args[0]).name} exited with code {result.returncode}. See the log."
+            )
+
+    def install(self):
+        cmd = flatpak()
+        if not cmd:
+            raise RuntimeError("Install Flatpak using your distribution’s setup guide.")
+        self.run([*cmd, "install", "--user", "--noninteractive", FLATHUB], log="setup", timeout=1800)
+        self.backend = detect()
+        if not self.backend:
+            raise RuntimeError("Vinegar was not detected. Check the setup log and try again.")
+
+    def spawn(self, cmd, log, cwd=None):
+        with self.log(log).open("wb") as out:
+            return subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+    def launch(self, place=None, settings=False):
+        cmd = studio_command(self.backend, place, settings)
+        self.studios.append(self.spawn(cmd, "settings" if settings else "studio", HOME))
+
+    def running(self):
+        return self.server is not None and self.server.poll() is None
+
+    def stop(self):
+        if self.running():
+            # Rokit can leave the real Rojo process running if only the shim exits.
+            # spawn() creates a separate session, so this group belongs to this launch.
+            try:
+                os.killpg(self.server.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                self.server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.server.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.server.wait()
+        self.server = self.serving = None
+
+    @staticmethod
+    def rojo():
+        exe = executable("rojo")
+        if not exe:
+            raise RuntimeError("Install the Rojo CLI to use project tools.")
+        return exe
+
+    def serve(self, project):
+        if self.running():
+            if project == self.serving:
+                return
+            raise RuntimeError("Stop the current Rojo server before switching projects.")
+        exe = self.rojo()
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", PORT))
+            except OSError as err:
+                raise RuntimeError(f"Port {PORT} is busy. Close the other server first.") from err
+        self.server = self.spawn(
+            [exe, "serve", "--address", "127.0.0.1", "--port", str(PORT)], "rojo", project
+        )
+        for _ in range(100):
+            if not self.running():
+                raise RuntimeError("Rojo exited during startup. Check the Rojo log.")
+            try:
+                with socket.create_connection(("127.0.0.1", PORT), timeout=0.1):
+                    self.serving = project
+                    return
+            except OSError:
+                time.sleep(0.1)
+        self.stop()
+        raise RuntimeError("Rojo did not start within the expected time.")
+
+    def restart(self, project):
+        self.stop()
+        self.serve(project)
+
+    def build(self, project):
+        # Never overwrite a user's original place or trust a project's display name as a path.
+        key = hashlib.sha256(os.fsencode(project)).hexdigest()[:16]
+        base = HOME / "StudioRelay/Places" if SANDBOX else self.cache / "places"
+        folder = base / key
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = folder / "project.rbxlx"
+        with tempfile.TemporaryDirectory(dir=folder) as staging:
+            temp = Path(staging) / target.name
+            self.run([self.rojo(), "build", "-o", str(temp)], project)
+            os.replace(temp, target)
+        return target
+
+    def start_project(self, project):
+        if not self.backend:
+            raise RuntimeError("Set up Vinegar on the Studio tab first.")
+        if self.running() and self.serving != project:
+            raise RuntimeError("Stop the current Rojo server before switching projects.")
+        place = self.build(project)
+        already_running = self.running()
+        self.serve(project)
+        try:
+            self.launch(place)
+        except OSError:
+            if not already_running:
+                self.stop()
+            raise
+
+    def lint(self, project):
+        self.log("task").write_text("")
+        failed = []
+        for name, args in (("selene", ["src"]), ("stylua", ["--check", "src"])):
+            tool = executable(name)
+            if not tool:
+                failed.append(name + " missing")
+                continue
+            try:
+                self.run([tool, *args], project, append=True)
+            except RuntimeError:
+                failed.append(name + " failed")
+        if failed:
+            raise RuntimeError(", ".join(failed))

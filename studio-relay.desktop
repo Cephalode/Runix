@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Studio Relay
+GenericName=Roblox Studio Launcher
+Comment=Start Roblox Studio with Vinegar and manage Rojo projects
+Exec=studio-relay
+Icon=io.github.Cephalode.StudioRelay
+Terminal=false
+Categories=Development;
+StartupWMClass=StudioRelay

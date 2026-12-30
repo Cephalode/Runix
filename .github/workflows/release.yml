@@ -1,0 +1,61 @@
+name: Test and package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools zstd flatpak xvfb xauth python3-tk desktop-file-utils
+          curl -fsSL --retry 3 https://github.com/rojo-rbx/rojo/releases/download/v7.7.1/rojo-7.7.1-linux-x86_64.zip -o /tmp/rojo.zip
+          echo "00feb4fa0829a1dd72b49df2639da519a352bfe13cadcd83969e2ba2bb5693c4  /tmp/rojo.zip" | sha256sum -c -
+          unzip /tmp/rojo.zip -d /tmp/tools
+          chmod +x /tmp/tools/rojo
+      - name: Test and build
+        run: |
+          TEST_ROJO=/tmp/tools/rojo python3 -m unittest -v
+          TEST_WINDOW=1 xvfb-run -a python3 -m unittest -v test_window
+          desktop-file-validate studio-relay.desktop
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$(python3 -c 'import relay; print(relay.VERSION)')"
+          fi
+          packaging/build.sh --flatpak
+          xvfb-run -a dist/StudioRelay-x86_64.AppImage --appimage-extract-and-run --smoke-test
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: studio-relay-linux
+          path: dist/
+          if-no-files-found: error
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: studio-relay-linux
+          path: dist
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --title "Studio Relay $GITHUB_REF_NAME" \
+            --notes 'For x86-64 Linux with X11 or XWayland. Download the AppImage, enable execution in file properties, and open it. Vinegar downloads Studio separately. See the README for requirements, Flatpak permissions and known limitations.'
