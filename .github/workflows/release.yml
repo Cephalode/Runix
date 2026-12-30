@@ -19,7 +19,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y squashfs-tools zstd flatpak xvfb xauth python3-tk desktop-file-utils
+          sudo apt-get install -y squashfs-tools zstd flatpak xvfb xauth python3-tk python3-msgpack python3-websocket desktop-file-utils
           curl -fsSL --retry 3 https://github.com/rojo-rbx/rojo/releases/download/v7.7.1/rojo-7.7.1-linux-x86_64.zip -o /tmp/rojo.zip
           echo "00feb4fa0829a1dd72b49df2639da519a352bfe13cadcd83969e2ba2bb5693c4  /tmp/rojo.zip" | sha256sum -c -
           unzip /tmp/rojo.zip -d /tmp/tools
@@ -28,7 +28,8 @@ jobs:
         env:
           TEST_ROJO: /tmp/tools/rojo
           TEST_WINDOW: "1"
-        run: xvfb-run -a python3 -m unittest -v
+          TEST_ROJO_SYNC: "1"
+        run: xvfb-run -a /usr/bin/python3 -m unittest -v
       - name: Build AppImage and Flatpak
         run: |
           desktop-file-validate runix.desktop
@@ -46,8 +47,31 @@ jobs:
           name: runix-linux
           path: dist/
           if-no-files-found: error
-  release:
+  compatibility:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'fedora:44', 'archlinux:base']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runix-linux
+          path: dist
+      - name: Test fresh AppImage startup and desktop integration
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth fonts-dejavu-core
+          packaging/test-appimage.sh "$IMAGE"
+  release:
+    needs: compatibility
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
