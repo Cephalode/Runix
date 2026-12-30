@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import launcher
-import relay as r
+import runix as r
 
 
-class RelayTest(unittest.TestCase):
+class RunixTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -138,10 +138,10 @@ esac""",
 
     def test_desktop_entry_quotes_spaces(self):
         with patch.dict(
-            os.environ, {"XDG_DATA_HOME": str(self.home), "APPIMAGE": "/tmp/Studio Relay.AppImage"}
+            os.environ, {"XDG_DATA_HOME": str(self.home), "APPIMAGE": "/tmp/Runix Launcher.AppImage"}
         ):
             desktop = launcher.install_desktop()
-            self.assertIn('Exec="/tmp/Studio Relay.AppImage"', desktop.read_text())
+            self.assertIn('Exec="/tmp/Runix Launcher.AppImage"', desktop.read_text())
 
     @unittest.skipUnless(os.getenv("TEST_ROJO"), "set TEST_ROJO to a standalone Rojo executable")
     def test_real_rojo(self):

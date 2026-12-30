@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import launcher
-import relay
+import runix
 
 
 @unittest.skipUnless(os.getenv("TEST_WINDOW") == "1", "set TEST_WINDOW=1 under Xvfb")
@@ -31,14 +31,14 @@ class WindowTest(unittest.TestCase):
         self.home = Path(tmp.name)
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
-        self.session = relay.Session(self.home / "cache")
-        self.library = relay.Library(self.home)
+        self.session = runix.Session(self.home / "cache")
+        self.library = runix.Library(self.home)
         for ctx in (
-            patch.object(relay, "Session", return_value=self.session),
-            patch.object(relay, "Library", return_value=self.library),
-            patch.object(relay, "detect", return_value=[]),
-            patch.object(relay, "flatpak", return_value=["flatpak"]),
-            patch.object(relay, "executable", return_value=None),
+            patch.object(runix, "Session", return_value=self.session),
+            patch.object(runix, "Library", return_value=self.library),
+            patch.object(runix, "detect", return_value=[]),
+            patch.object(runix, "flatpak", return_value=["flatpak"]),
+            patch.object(runix, "executable", return_value=None),
             patch.object(self.session, "launch"),
         ):
             ctx.start()
@@ -82,7 +82,7 @@ class WindowTest(unittest.TestCase):
         self.click("Launch Studio")
         self.session.launch.assert_called_once_with(settings=False)
         self.click("Projects")
-        (self.home / relay.PROJECT).write_text('{"name":"Demo","tree":{"$className":"DataModel"}}')
+        (self.home / runix.PROJECT).write_text('{"name":"Demo","tree":{"$className":"DataModel"}}')
         with patch.object(launcher.filedialog, "askdirectory", return_value=str(self.home)):
             self.click("+ Add folder")
         self.assertEqual(self.app.selected(), self.home)

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Studio Relay
+Name=Runix
 GenericName=Roblox Studio Launcher
 Comment=Start Roblox Studio with Vinegar and manage Rojo projects
-Exec=studio-relay
-Icon=io.github.Cephalode.StudioRelay
+Exec=runix
+Icon=io.github.Cephalode.Runix
 Terminal=false
 Categories=Development;
-StartupWMClass=StudioRelay
+StartupWMClass=Runix

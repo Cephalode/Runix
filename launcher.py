@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio Relay desktop application."""
+"""Runix desktop application."""
 
 import argparse
 import os
@@ -10,7 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
-import relay as r
+import runix as r
 
 HERE = Path(__file__).resolve().parent
 BG, INK, MUTED, WHITE = "#f2f4f0", "#122e29", "#526860", "#ffffff"
@@ -38,8 +38,8 @@ def install_desktop():
 
     target = data / "applications" / (r.APP_ID + ".desktop")
     target.parent.mkdir(parents=True, exist_ok=True)
-    template = (HERE / "studio-relay.desktop").read_text()
-    target.write_text(template.replace("Exec=studio-relay", "Exec=" + " ".join(map(quote, command))))
+    template = (HERE / "runix.desktop").read_text()
+    target.write_text(template.replace("Exec=runix", "Exec=" + " ".join(map(quote, command))))
     return target
 
 
@@ -326,7 +326,7 @@ class Window:
             "Projects",
             lambda: self.navigate("Projects"),
         )
-        if ready and not r.SANDBOX and not os.environ.get("STUDIO_RELAY_NIX"):
+        if ready and not r.SANDBOX and not os.environ.get("RUNIX_NIX"):
             self.row(
                 "Application menu",
                 "Keep the launcher in its current location after adding it.",
@@ -597,12 +597,12 @@ def main():
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
     except ImportError:
-        portable = HERE / "dist/StudioRelay-x86_64.AppImage"
+        portable = HERE / "dist/Runix-x86_64.AppImage"
         if portable.is_file() and not os.getenv("APPIMAGE"):
             os.execv(portable, [str(portable), *sys.argv[1:]])
         parser.error("Install Python with Tk support or use the AppImage.")
     try:
-        root = tk.Tk(className="StudioRelay")
+        root = tk.Tk(className="Runix")
     except tk.TclError as err:
         parser.error(f"Unable to open the desktop window. Check X11 or XWayland. {err}")
     try:

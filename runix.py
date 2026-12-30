@@ -1,4 +1,4 @@
-"""Local settings, dependency checks and child processes for Studio Relay."""
+"""Local settings, dependency checks and child processes for Runix."""
 
 import hashlib
 import json
@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 
 VERSION = "0.1.0"
-NAME = "Studio Relay"
-APP_ID = "io.github.Cephalode.StudioRelay"
+NAME = "Runix"
+APP_ID = "io.github.Cephalode.Runix"
 VINEGAR_ID = "org.vinegarhq.Vinegar"
 FLATHUB = f"https://flathub.org/repo/appstream/{VINEGAR_ID}.flatpakref"
 PROJECT = "default.project.json"
@@ -22,7 +22,7 @@ PORT = 34872
 SANDBOX = os.environ.get("FLATPAK_ID") == APP_ID
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
-CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "studio-relay"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "runix"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -36,7 +36,7 @@ def read_object(path):
 
 class Library:
     def __init__(self, config=CONFIG):
-        self.file = config / "studio-relay/settings.json"
+        self.file = config / "runix/settings.json"
         data = read_object(
             self.file if self.file.exists() else config / "rojo-studio-launcher/projects.json"
         )
@@ -264,7 +264,7 @@ class Session:
     def build(self, project):
         # Never overwrite a user's original place or trust a project's display name as a path.
         key = hashlib.sha256(os.fsencode(project)).hexdigest()[:16]
-        base = HOME / "StudioRelay/Places" if SANDBOX else self.cache / "places"
+        base = HOME / "Runix/Places" if SANDBOX else self.cache / "places"
         folder = base / key
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = folder / "project.rbxlx"
