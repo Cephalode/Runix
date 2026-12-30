@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rojo Studio Launcher</title>
+<style>
+:root{--bg:#0d1117;--panel:#151b24;--border:#263040;--text:#e6edf3;--muted:#8b98ab;--green:#3fb950;--red:#f85149;--blue:#1f6feb;--amber:#d29922;--mono:ui-monospace,"JetBrains Mono","Fira Code",Menlo,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)}
+header img{width:40px;height:40px;flex:none}
+h1{font-size:16px;margin:0;font-weight:650}
+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.picker{margin-left:auto;display:flex;gap:8px;align-items:center}
+.picker label{color:var(--muted);font-size:12px}
+select{font:inherit;font-size:13px;background:#212a36;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px;max-width:280px}
+main{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px 18px;gap:12px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:11px 13px}
+.card .t{display:flex;align-items:center;gap:9px;font-weight:600;font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:#444c56;flex:none;transition:background .3s}
+.dot.on{background:var(--green);box-shadow:0 0 0 4px rgba(63,185,80,.14)}
+.dot.busy{background:var(--amber)}
+.card .d{color:var(--muted);font-size:12px;margin-top:5px;font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{font:inherit;font-size:13px;background:#212a36;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;cursor:pointer;transition:background .15s}
+button:hover:not(:disabled){background:#2a3444}
+button.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+button.pri:hover:not(:disabled){background:#2b7bf3}
+button.danger{color:#ffb3ad;border-color:#5a2e2a}
+button.small{padding:4px 9px;font-size:12px}
+button:disabled{opacity:.4;cursor:default}
+label.chk{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;margin-left:auto;cursor:pointer;user-select:none}
+label.chk input{accent-color:var(--blue)}
+.banner{display:none;padding:10px 13px;border-radius:10px;border:1px solid #5a2e2a;background:#231313;color:#ffb3ad;font-size:13px}
+.banner.show{display:block}
+.banner b{color:#fff;font-weight:600}
+.banner code{font-family:var(--mono);font-size:12px;color:#ffd9d5}
+.banner .paused{margin-top:6px;color:#ffd9d5}
+.notice{display:none;padding:9px 13px;border-radius:10px;border:1px solid #5a4a1a;background:#231d0d;color:#e3c56a;font-size:13px}
+.notice.show{display:block}
+.logwrap{flex:1;min-height:200px;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:10px;background:#0a0d12;overflow:hidden}
+.tabs{display:flex;gap:2px;padding:6px 6px 0;background:var(--panel);border-bottom:1px solid var(--border);align-items:center}
+.tab{padding:6px 11px;border-radius:6px 6px 0 0;color:var(--muted);cursor:pointer;font-size:12px;font-weight:600}
+.tab.on{background:#0a0d12;color:var(--text)}
+.tabs .sp{flex:1}
+.tabs label{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding-right:6px;cursor:pointer}
+#log{flex:1;margin:0;padding:10px 13px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.5 var(--mono);color:#c9d1d9}
+#log .empty{color:#4a5566}
+footer{padding:6px 18px 12px;color:var(--muted);font-size:12px;display:flex;flex-direction:column;gap:3px}
+footer span{font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+footer i{font-style:normal;font-family:system-ui,sans-serif}
+details{margin-top:4px}
+summary{cursor:pointer;color:var(--muted);font-size:12px;user-select:none}
+.folders{padding:6px 0 2px 14px;display:flex;flex-direction:column;gap:4px}
+.folders div{display:flex;align-items:center;gap:8px;font-family:var(--mono)}
+.folders .tag{font-family:system-ui,sans-serif;font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 5px}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#161b22;border:1px solid var(--border);padding:9px 15px;border-radius:8px;opacity:0;transition:opacity .25s;pointer-events:none;font-size:13px;max-width:70%;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#toast.show{opacity:1}
+#toast.err{border-color:#5a2e2a;color:#ffb3ad}
+#conn{position:fixed;inset:0;background:rgba(13,17,23,.7);display:none;align-items:center;justify-content:center;color:var(--muted);font-size:13px;backdrop-filter:blur(2px)}
+#conn.show{display:flex}
+</style>
+</head>
+<body>
+<header>
+  <img src="/icon.svg" alt="">
+  <div>
+    <h1>Rojo Studio Launcher</h1>
+    <div class="sub" id="subtitle">starting…</div>
+  </div>
+  <div class="picker">
+    <label for="project">Project</label>
+    <select id="project"></select>
+    <button id="btnAdd" class="small">Add…</button>
+  </div>
+</header>
+
+<main>
+  <div class="cards">
+    <div class="card">
+      <div class="t"><span class="dot" id="rojoDot"></span>Rojo server</div>
+      <div class="d" id="rojoDetail">checking…</div>
+    </div>
+    <div class="card">
+      <div class="t"><span class="dot" id="studioDot"></span>Roblox Studio</div>
+      <div class="d" id="studioDetail">checking…</div>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button class="pri" id="btnStart">Start everything</button>
+    <button id="btnOpen">Open in Studio</button>
+    <button id="btnRestart">Restart Rojo</button>
+    <button id="btnStop">Stop Rojo</button>
+    <button class="danger" id="btnQuit">Quit Studio</button>
+    <button id="btnBuild">Build</button>
+    <button id="btnLint">Lint</button>
+  </div>
+
+  <div class="bar">
+    <label class="chk"><input type="checkbox" id="autoStudio"> Open Studio automatically when this app starts</label>
+  </div>
+
+  <div class="notice" id="notice"></div>
+  <div class="banner" id="banner"></div>
+
+  <div class="logwrap">
+    <div class="tabs">
+      <div class="tab on" data-tab="rojo">Rojo</div>
+      <div class="tab" data-tab="vinegar">Vinegar / Studio</div>
+      <div class="tab" data-tab="task">Build &amp; lint</div>
+      <span class="sp"></span>
+      <label><input type="checkbox" id="follow" checked> follow</label>
+    </div>
+    <pre id="log"><span class="empty">No output yet.</span></pre>
+  </div>
+</main>
+
+<footer>
+  <span id="fProject"></span>
+  <span id="fPlace"></span>
+  <span><i>In Studio, click <b>Connect</b> on the Rojo notification to start syncing.</i></span>
+  <details id="folderDetails">
+    <summary id="folderSummary">Project folders</summary>
+    <div class="folders" id="folders"></div>
+  </details>
+</footer>
+
+<div id="toast"></div>
+<div id="conn">Disconnected from the control server. Reopen the app.</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = null, tab = "rojo", offsets = { rojo: 0, vinegar: 0, task: 0 }, busy = false, toastTimer;
+let lastActive, listSig = "", foldersSig = "";
+const log = $("log");
+const strip = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+
+function setTab(name) {
+  tab = name;
+  log.textContent = "";
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === name));
+  loadLog(true);
+}
+document.querySelectorAll(".tab").forEach((t) => t.onclick = () => setTab(t.dataset.tab));
+
+async function loadLog(full) {
+  if (full) offsets[tab] = 0;
+  const r = await fetch(`/api/logs/${tab}?offset=${offsets[tab]}`);
+  const j = await r.json();
+  offsets[tab] = j.next;
+  if (!j.text && !log.textContent) { log.innerHTML = '<span class="empty">No output yet.</span>'; return; }
+  if (j.text) {
+    if (log.querySelector(".empty")) log.textContent = "";
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.textContent += strip(j.text);
+    if ($("follow").checked && (atBottom || full)) log.scrollTop = log.scrollHeight;
+  }
+}
+
+function toast(msg, err) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "show" + (err ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = ""), err ? 7000 : 3000);
+}
+
+async function post(body) {
+  const r = await fetch("/api/action", { method: "POST", body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!j.ok) toast(j.error || "Failed", true);
+  return j;
+}
+
+async function act(action) {
+  busy = true;
+  render();
+  try {
+    const j = await post({ action });
+    if (action === "build" || action === "lint") setTab("task");
+  } catch (e) { toast(String(e), true); }
+  busy = false;
+}
+
+function renderProjects(s) {
+  const sig = JSON.stringify([s.projects, s.active]);
+  if (sig !== listSig) {
+    listSig = sig;
+    const sel = $("project");
+    sel.innerHTML = "";
+    if (!s.projects.length) sel.append(new Option("no projects found", ""));
+    for (const p of s.projects) sel.append(new Option(p.valid ? p.name : `${p.name} (missing)`, p.path));
+    sel.value = s.active || "";
+    if (s.active !== lastActive) {
+      lastActive = s.active;
+      offsets = { rojo: 0, vinegar: 0, task: 0 };
+      log.textContent = "";
+      loadLog(true);
+    }
+  }
+  const fsig = JSON.stringify([s.roots, s.extra, s.projects.length]);
+  if (fsig !== foldersSig) {
+    foldersSig = fsig;
+    const box = $("folders");
+    box.innerHTML = "";
+    for (const root of s.roots) box.append(folderRow(root, "folder", s.projects.length));
+    for (const extra of s.extra) box.append(folderRow(extra, "project", s.projects.length));
+    if (!s.roots.length && !s.extra.length) box.innerHTML = "<div>None. Click <b>Add…</b> to add a folder of projects.</div>";
+    $("folderSummary").textContent = `Project folders (${s.projects.length} project${s.projects.length === 1 ? "" : "s"} found)`;
+  }
+}
+
+function folderRow(path, tag, count) {
+  const row = document.createElement("div");
+  const name = path.split("/").pop();
+  row.innerHTML = `<span class="tag">${tag}</span><span></span>`;
+  row.children[1].textContent = path;
+  const btn = document.createElement("button");
+  btn.className = "small danger";
+  btn.textContent = "Remove";
+  btn.onclick = async () => {
+    if (!confirm(`Stop listing ${name}? Files on disk are not touched.`)) return;
+    const j = await post({ remove: path });
+    if (j.ok) toast(`Removed ${name}`);
+  };
+  row.append(btn);
+  return row;
+}
+
+function render() {
+  if (!state) return;
+  const { rojo, studio } = state;
+  const active = !!state.active, rojoUp = active && rojo.ready, studioUp = studio.running;
+  renderProjects(state);
+  $("subtitle").textContent = active
+    ? `${state.projectName} · Rojo ${rojo.serverVersion || "not running"} · ${rojo.url}`
+    : "No project selected";
+  $("rojoDot").className = "dot" + (rojoUp ? " on" : rojo.running ? " busy" : "");
+  $("rojoDetail").textContent = !active ? "no project"
+    : rojoUp ? `serving ${rojo.serving || state.projectName} · v${rojo.serverVersion || "?"} · ${rojo.url}`
+    : rojo.running ? "another project is using the port" : "stopped";
+  $("studioDot").className = "dot" + (studioUp ? " on" : "");
+  $("studioDetail").textContent = studioUp ? `running · wine pid ${studio.pids[0]}` : "not running";
+  $("btnStart").hidden = rojoUp && studioUp;
+  $("btnStart").disabled = busy || !active || studioUp;
+  $("btnStart").textContent = rojoUp ? "Launch Studio" : state.otherServing ? "Switch Rojo to this project" : "Start everything";
+  $("btnOpen").disabled = busy || !rojoUp;
+  $("btnOpen").textContent = studioUp ? "Open project place in Studio" : "Open in Studio";
+  $("btnRestart").disabled = busy || !rojoUp;
+  $("btnStop").disabled = busy || !rojo.running;
+  $("btnQuit").disabled = busy || !studioUp;
+  $("btnBuild").disabled = busy || !active;
+  $("btnLint").disabled = busy || !active;
+  const n = $("notice");
+  if (state.otherServing && active) {
+    n.className = "notice show";
+    n.innerHTML = `Rojo is currently serving <b></b>${state.otherServing.dir ? " from <code></code>" : ""}. Click <b>Switch Rojo to this project</b> to move the server to <b>${state.projectName}</b>.`;
+    n.querySelector("b").textContent = state.otherServing.projectName || "another project";
+    if (state.otherServing.dir) n.querySelector("code").textContent = state.otherServing.dir;
+  } else n.className = "notice";
+  const b = $("banner");
+  if (state.vinegarError) {
+    b.className = "banner show";
+    b.innerHTML = `<b>Studio failed to launch</b><br><code></code>${state.hint ? "<br>" + state.hint : ""}` +
+      (state.staleSession
+        ? `<div class="paused"><button class="small pri" id="btnReset">Clear stale login and relaunch Studio</button></div>`
+        : state.autoPaused ? `<div class="paused">Automatic launch is paused until an attempt succeeds. Fix the problem, then click <b>Open in Studio</b>.</div>` : "");
+    b.querySelector("code").textContent = state.vinegarError;
+    if (state.staleSession) $("btnReset").onclick = async () => { const j = await post({ action: "reset_session" }); if (j.ok) act("open_studio"); };
+  } else b.className = "banner";
+  $("fProject").textContent = "project  " + (state.projectDir || "—");
+  $("fPlace").textContent = "place    " + (state.placeFile || "—") + (state.placeExists ? "" : state.placeFile ? "  (not built yet)" : "");
+  if (document.activeElement !== $("autoStudio")) $("autoStudio").checked = state.settings.auto_studio;
+}
+
+$("btnStart").onclick = () => act("start_all");
+$("btnOpen").onclick = () => act("open_studio");
+$("btnRestart").onclick = () => act("restart_rojo");
+$("btnStop").onclick = () => act("stop_rojo");
+$("btnQuit").onclick = () => { if (confirm("Close Roblox Studio? Unsaved changes in Studio will be lost.")) act("quit_studio"); };
+$("btnBuild").onclick = () => act("build");
+$("btnLint").onclick = () => act("lint");
+$("autoStudio").onchange = (e) => post({ auto_studio: e.target.checked });
+$("project").onchange = (e) => { if (e.target.value) post({ select: e.target.value }); };
+$("btnAdd").onclick = async () => {
+  const path = prompt("Folder path:\n• a Rojo project (contains default.project.json), or\n• a folder whose subfolders are Rojo projects", "~/dev/roblox/");
+  if (!path) return;
+  const j = await post({ add: path.trim() });
+  if (j.ok) toast("Added");
+};
+
+async function tick() {
+  try {
+    const r = await fetch("/api/status");
+    state = await r.json();
+    $("conn").className = "";
+    render();
+    await loadLog(false);
+  } catch (e) { $("conn").className = "show"; }
+}
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
