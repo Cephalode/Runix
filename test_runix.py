@@ -5,7 +5,7 @@ import os
 import socket
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 import launcher
@@ -35,6 +35,10 @@ class RunixTest(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
+    def fake_vinegar(self):
+        # Some /bin/sh implementations interpret \t and \c in Wine paths with echo.
+        return self.tool("vinegar", r'printf "%s\n" "$@"')
+
     def project(self, name="Example"):
         path = self.home / name
         path.mkdir()
@@ -48,7 +52,7 @@ class RunixTest(unittest.TestCase):
         self.assertFalse(r.Library(self.home).projects())
 
     def test_native_without_project(self):
-        path = self.tool("vinegar", 'echo "$@"')
+        path = self.fake_vinegar()
         self.session.backend = r.detect()
         self.assertEqual(self.session.backend, [path])
         self.session.launch()
@@ -59,18 +63,18 @@ class RunixTest(unittest.TestCase):
     def test_flatpak_install_and_recheck(self):
         path = self.tool(
             "flatpak",
-            """
+            r"""
 case "$1" in
 info) test -f "$HOME/installed" ;;
-install) echo "$@" > "$HOME/installed" ;;
+install) printf "%s\n" "$@" > "$HOME/installed" ;;
 *) exit 1 ;;
 esac""",
         )
         self.assertEqual(r.detect(), [])
         self.session.install()
         self.assertEqual(
-            (self.home / "installed").read_text().strip(),
-            "install --user --noninteractive " + r.FLATHUB,
+            (self.home / "installed").read_text().splitlines(),
+            ["install", "--user", "--noninteractive", r.FLATHUB],
         )
         self.assertEqual(self.session.backend, [path, "run", r.VINEGAR_ID])
         self.assertEqual(
@@ -146,7 +150,7 @@ esac""",
     @unittest.skipUnless(os.getenv("TEST_ROJO"), "set TEST_ROJO to a standalone Rojo executable")
     def test_real_rojo(self):
         (self.bin / "rojo").symlink_to(os.environ["TEST_ROJO"])
-        self.tool("vinegar", 'echo "$@"')
+        self.fake_vinegar()
         self.session.backend = r.detect()
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -155,7 +159,11 @@ esac""",
             self.session.start_project(self.project("sample game"))
             self.assertTrue(self.session.running())
             self.assertEqual(self.session.studios[0].wait(timeout=3), 0)
-            self.assertIn("project.rbxlx", r.tail(self.session.log("studio")))
+            (place,) = (self.session.cache / "places").glob("*/project.rbxlx")
+            self.assertEqual(
+                r.tail(self.session.log("studio")).splitlines(),
+                ["run", str(PureWindowsPath("Z:/", place))],
+            )
             self.session.restart(self.session.serving)
             self.assertTrue(self.session.running())
             self.session.stop()

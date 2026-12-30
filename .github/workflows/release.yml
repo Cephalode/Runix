@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install build dependencies
@@ -24,18 +24,23 @@ jobs:
           echo "00feb4fa0829a1dd72b49df2639da519a352bfe13cadcd83969e2ba2bb5693c4  /tmp/rojo.zip" | sha256sum -c -
           unzip /tmp/rojo.zip -d /tmp/tools
           chmod +x /tmp/tools/rojo
-      - name: Test and build
+      - name: Test with Rojo and a virtual display
+        env:
+          TEST_ROJO: /tmp/tools/rojo
+          TEST_WINDOW: "1"
+        run: xvfb-run -a python3 -m unittest -v
+      - name: Build AppImage and Flatpak
         run: |
-          TEST_ROJO=/tmp/tools/rojo python3 -m unittest -v
-          TEST_WINDOW=1 xvfb-run -a python3 -m unittest -v test_window
           desktop-file-validate runix.desktop
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_REF_NAME" = "v$(python3 -c 'import runix; print(runix.VERSION)')"
           fi
           packaging/build.sh --flatpak
+      - name: Check the packages
+        run: |
           xvfb-run -a dist/Runix-x86_64.AppImage --appimage-extract-and-run --smoke-test
           (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runix-linux
           path: dist/
@@ -47,7 +52,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: runix-linux
           path: dist
