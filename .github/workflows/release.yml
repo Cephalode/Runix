@@ -39,6 +39,7 @@ jobs:
       - name: Check the packages
         run: |
           xvfb-run -a dist/Runix-x86_64.AppImage --appimage-extract-and-run --smoke-test
+          dist/Runix-x86_64.AppImage --appimage-extract-and-run --diagnostics
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -63,4 +64,4 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --prerelease --title "Runix $GITHUB_REF_NAME" \
-            --notes 'For x86-64 Linux with X11 or XWayland. Download the AppImage, enable execution in file properties, and open it. Vinegar downloads Studio separately. See the README for requirements, Flatpak permissions and known limitations.'
+            --notes-from-tag

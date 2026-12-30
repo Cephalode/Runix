@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
@@ -88,10 +89,41 @@ esac""",
 
     def test_failed_install(self):
         self.tool("flatpak", "echo offline; exit 1")
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "connection"):
             self.session.install()
         self.assertEqual(r.tail(self.session.log("setup")), "offline")
         self.assertEqual(self.session.backend, [])
+
+    def test_cancel_stops_only_installer(self):
+        self.tool("flatpak", "exit 1")
+        with (
+            patch.object(self.session, "spawn") as spawn,
+            patch.object(
+                self.session.cancel_install,
+                "wait",
+                side_effect=lambda _: self.session.cancel_install.set() or True,
+            ),
+        ):
+            proc = spawn.return_value
+            proc.poll.return_value = None
+            proc.wait.side_effect = [subprocess.TimeoutExpired("flatpak", 5), 0]
+            with self.assertRaisesRegex(RuntimeError, "cancelled"):
+                self.session.install()
+            proc.terminate.assert_called_once()
+            proc.kill.assert_called_once()
+
+    def test_setup_rechecks_before_retry(self):
+        self.tool("flatpak", 'test "$1" = info')
+        with patch.object(self.session, "spawn") as spawn:
+            self.session.install()
+            spawn.assert_not_called()
+        self.assertEqual(self.session.backend[-1], r.VINEGAR_ID)
+
+    def test_setup_error_hints(self):
+        self.assertIn("disk", r.install_hint("No space left on device"))
+        self.assertIn("session helper", r.install_hint("Portal call failed"))
+        self.assertIn("permissions", r.install_hint("Permission denied"))
+        self.assertIn("log", r.install_hint("unspecified failure"))
 
     def test_library_migration_and_invalid_project(self):
         game = self.project()

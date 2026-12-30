@@ -27,6 +27,22 @@ chmod +x Runix-x86_64.AppImage
 
 If FUSE is unavailable, run `./Runix-x86_64.AppImage --appimage-extract-and-run`. On NixOS, prefer the Nix build below.
 
+## Setup and recovery
+
+**Activity → Setup** shows the current setup stage, elapsed time and live Flatpak output. The moving bar indicates activity. Flatpak can spend several minutes on one runtime. **Cancel setup** stops the installer and keeps completed components. After cancellation or failure, review the message, then choose **Retry setup**. Runix checks for an existing Vinegar installation before downloading anything again. Vinegar handles the subsequent Studio download in its own window.
+
+## Diagnostics and updates
+
+Open **Diagnostics** for local checks of your display, available storage, GPU drivers, OpenGL, Vulkan, Vinegar, Flatpak and optional developer tools. **Refresh** reruns the checks. **Copy report** copies these results without activity logs. Review your system details before sharing them. The same checks work from a terminal without opening the window.
+
+```sh
+./Runix-x86_64.AppImage --diagnostics
+```
+
+The graphics checks use the host's `glxinfo -B` and `vulkaninfo --summary`. **Unknown** means Runix could not confirm support. Install Mesa utilities and Vulkan tools for your distribution and retry from a graphical session. A software renderer or an OpenGL version below [Vinegar’s 4.4 minimum](https://vinegarhq.org/Vinegar/Installation.html) deserves a driver check. These probes cannot guarantee Studio will run.
+
+**Check for updates** contacts GitHub only when you click it. It checks published releases including previews and sends no diagnostic report. **Releases** opens the download page in your browser. Runix never downloads or applies its own updates automatically. To upgrade the AppImage, close Runix, replace the old file at the same path and allow execution again.
+
 ## Other packages
 
 ### Flatpak preview
@@ -40,7 +56,11 @@ flatpak run io.github.Cephalode.Runix
 
 This is a standalone bundle. Install a new bundle to update. The Flatpak edition uses the Vinegar Flatpak. For native Vinegar use the AppImage, Nix or source build.
 
-**Permissions** — The Flatpak requests home directory access for project discovery and local tools, X11 and IPC for the window, network access for Rojo, and access to `org.freedesktop.Flatpak` to run host commands through `flatpak-spawn`. This last permission allows commands outside the sandbox. Only install a bundle from a source you trust. It requires a functioning Flatpak session helper.
+### Flatpak permissions
+
+- The home directory is mounted **read-only** for project discovery and local developer tools. The bundle can write its private application data and `~/Runix/Places` for generated places. Tools that need to write into a source folder may require the AppImage or Nix build.
+- X11 and IPC support the desktop window. Network access supports the local Rojo server and manual GitHub update checks.
+- The Flatpak session helper uses `org.freedesktop.Flatpak` and `flatpak-spawn --host` to manage Vinegar, run host graphics queries and open browser links. **This permission can run commands outside the sandbox.** The read-only home mount limits direct writes inside the sandbox, while host commands retain your account’s access. Install only a bundle you trust.
 
 ### Nix
 
@@ -89,7 +109,7 @@ packaging/build.sh --flatpak
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
-Omit `--flatpak` to build only the AppImage. GitHub Actions runs the tests and packages on pushes to main and pull requests. Pushing a version tag matching `runix.VERSION`, such as `v0.1.0`, publishes a GitHub prerelease with both packages and checksums. Update the version in `default.nix` at the same time.
+Omit `--flatpak` to build only the AppImage. GitHub Actions runs the tests and packages on pushes to main and pull requests. Pushing an annotated version tag matching `runix.VERSION`, such as `v0.2.0`, publishes a GitHub prerelease with both packages, checksums and the tag annotation as release notes. Update the version in `default.nix` at the same time.
 
 Before promoting a stable release, verify first-time sign-in, place opening, graphics and plugin sync on multiple Linux distributions with real desktop sessions.
 

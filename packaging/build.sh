@@ -23,16 +23,17 @@ mkdir -p "$app"
 tar -xzf build/python.tar.gz --exclude='*/site-packages/*' --exclude='*/ensurepip/*' \
     --exclude='*/include/*' --exclude='*/__pycache__/*' -C "$app"
 tar --zstd -xf build/full.tar.zst -C "$app" python/licenses
-cp launcher.py runix.py icon.png runix.desktop "$app/"
+cp launcher.py runix.py checks.py icon.png runix.desktop "$app/"
 cp LICENSE "$app/"
 cp icon.png "$app/$id.png"
 ln -s "$id.png" "$app/.DirIcon"
 cp packaging/AppRun "$app/"
 image=dist/Runix-x86_64.AppImage
 mksquashfs "$app" "$stage/files.squashfs" -comp zstd -noappend -all-root -no-progress -quiet
-cat build/runtime-20251108 "$stage/files.squashfs" > "$image"
-chmod +x "$image"
-"$image" --appimage-extract-and-run --version
+cat build/runtime-20251108 "$stage/files.squashfs" > "$stage/Runix.AppImage"
+chmod +x "$stage/Runix.AppImage"
+"$stage/Runix.AppImage" --appimage-extract-and-run --version
+mv "$stage/Runix.AppImage" "$image"
 files=("$image")
 if [[ ${1:-} == --flatpak ]]; then
     dir=$stage/flatpak
@@ -43,7 +44,7 @@ if [[ ${1:-} == --flatpak ]]; then
     cp runix.desktop "$dir/files/share/applications/$id.desktop"
     cp icon.png "$dir/files/share/icons/hicolor/256x256/apps/$id.png"
     printf '[Application]\nname=%s\nruntime=org.freedesktop.Platform/x86_64/25.08\nsdk=org.freedesktop.Sdk/x86_64/25.08\n' "$id" > "$dir/metadata"
-    flatpak build-finish --command=runix --share=ipc --socket=x11 --filesystem=home \
+    flatpak build-finish --command=runix --share=ipc --socket=x11 --filesystem=home:ro '--filesystem=~/Runix/Places:create' \
         --share=network --talk-name=org.freedesktop.Flatpak "$dir"
     flatpak build-export "$stage/repo" "$dir" stable
     bundle=dist/Runix-x86_64.flatpak

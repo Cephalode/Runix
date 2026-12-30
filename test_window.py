@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import checks
 import launcher
 import runix
 
@@ -44,6 +45,7 @@ class WindowTest(unittest.TestCase):
             ctx.start()
             self.addCleanup(ctx.stop)
         self.app = launcher.Window(self.root)
+        self.addCleanup(lambda: self.root.after_cancel(self.app.poll_id))
         self.settle()
 
     def settle(self):
@@ -55,7 +57,7 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(self.app.busy)
         self.assertFalse(self.app.failed)
 
-    def click(self, text):
+    def click(self, text, wait=True):
         def buttons(parent):
             for child in parent.winfo_children():
                 if isinstance(child, launcher.tk.Button) and child["text"].strip().startswith(text):
@@ -65,7 +67,49 @@ class WindowTest(unittest.TestCase):
         button = next(buttons(self.root))
         self.assertEqual(str(button["state"]), "normal")
         button.invoke()
-        self.settle()
+        if wait:
+            self.settle()
+
+    def test_cancel_and_retry_setup(self):
+        def cancelled():
+            if self.session.cancel_install.wait(3):
+                raise RuntimeError("Setup cancelled.")
+
+        with patch.object(launcher.messagebox, "askyesno", return_value=True):
+            with patch.object(self.session, "install", side_effect=cancelled):
+                self.click("Install Vinegar", wait=False)
+                self.assertTrue(self.app.installing)
+                self.click("Cancel setup")
+                self.assertIn("cancelled", self.app.setup_error)
+            with patch.object(self.session, "install", side_effect=RuntimeError("Offline")):
+                self.click("Retry setup")
+                self.assertEqual(self.app.setup_error, "Offline")
+                self.assertFalse(self.session.cancel_install.is_set())
+            with patch.object(self.session, "install"):
+                self.click("Retry setup")
+                self.assertEqual(self.app.tab, "Studio")
+                self.assertIsNone(self.app.setup_error)
+
+    def test_diagnostics_and_manual_update(self):
+        report = [("Check", "OpenGL", "Software rendering")]
+        with (
+            patch.object(checks, "diagnostics", return_value=report),
+            patch.object(checks, "check_updates", return_value=("v9.0.0", True)) as request,
+        ):
+            self.click("Diagnostics")
+            self.click("Refresh")
+            self.click("Copy report")
+            self.assertIn("Software rendering", self.root.clipboard_get())
+            request.assert_not_called()
+            self.click("Check for updates")
+            self.assertIn("v9.0.0 preview", self.app.update_status)
+            with patch.object(self.app, "link") as link:
+                self.click("Releases")
+                link.assert_called_once_with(checks.RELEASES + "/tag/v9.0.0")
+            request.side_effect = RuntimeError("Offline")
+            self.click("Check for updates")
+            self.assertEqual(self.app.update_status, "Offline")
+            self.assertEqual(self.app.release_url, checks.RELEASES)
 
     def test_consent_install_launch_and_project_picker(self):
         def install():

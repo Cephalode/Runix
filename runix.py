@@ -9,10 +9,11 @@ import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 NAME = "Runix"
 APP_ID = "io.github.Cephalode.Runix"
 VINEGAR_ID = "org.vinegarhq.Vinegar"
@@ -97,9 +98,13 @@ def executable(name):
     return shutil.which(name)
 
 
+def host_command():
+    return ["flatpak-spawn", "--host", f"--directory={HOME}"] if SANDBOX else []
+
+
 def flatpak():
     if SANDBOX:
-        return ["flatpak-spawn", "--host", f"--directory={HOME}", "flatpak"]
+        return [*host_command(), "flatpak"]
     path = shutil.which("flatpak")
     return [path] if path else []
 
@@ -148,6 +153,19 @@ def tail(path):
         return ""
 
 
+def install_hint(output):
+    text = output.lower()
+    if "no space" in text or "disk full" in text or "free space" in text:
+        return "Free up disk space, then retry the installation."
+    if "portal call failed" in text or "session helper" in text:
+        return "Check the Flatpak session helper. Sign out and back in, then retry."
+    if "permission denied" in text or "not authorized" in text:
+        return "Check your user’s Flatpak permissions or install Vinegar from your software center."
+    if any(word in text for word in ("offline", "network", "resolve", "connection", "timed out")):
+        return "Check your connection to Flathub and retry."
+    return "Review the setup log, then retry or follow the install guide."
+
+
 class Session:
     """Only retain handles to processes created by this window."""
 
@@ -158,6 +176,8 @@ class Session:
         self.server = None
         self.serving = None
         self.studios = []
+        self.cancel_install = threading.Event()
+        self.install_stage = ""
 
     def log(self, name):
         return self.cache / (name + ".log")
@@ -182,10 +202,34 @@ class Session:
         cmd = flatpak()
         if not cmd:
             raise RuntimeError("Install Flatpak using your distribution’s setup guide.")
-        self.run([*cmd, "install", "--user", "--noninteractive", FLATHUB], log="setup", timeout=1800)
+        self.install_stage = "Checking for Vinegar"
+        self.log("setup").write_text("")
+        self.backend = detect()
+        if self.backend:
+            return
+        if self.cancel_install.is_set():
+            raise RuntimeError("Setup cancelled. Retry when ready.")
+        self.install_stage = "Installing Vinegar and required runtimes"
+        if SANDBOX:
+            # Tie the host installer to the lifetime of this flatpak-spawn process.
+            cmd.insert(-1, "--watch-bus")
+        proc = self.spawn([*cmd, "install", "--user", "--noninteractive", FLATHUB], "setup", HOME)
+        deadline = time.monotonic() + 1800
+        while proc.poll() is None:
+            if self.cancel_install.wait(0.25) or time.monotonic() >= deadline:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                if self.cancel_install.is_set():
+                    raise RuntimeError("Setup cancelled. Retry when ready.")
+                raise RuntimeError("Setup timed out. Check your connection and retry.")
+        self.install_stage = "Verifying installation"
         self.backend = detect()
         if not self.backend:
-            raise RuntimeError("Vinegar was not detected. Check the setup log and try again.")
+            raise RuntimeError(install_hint(tail(self.log("setup"))))
 
     def spawn(self, cmd, log, cwd=None):
         with self.log(log).open("wb") as out:

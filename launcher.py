@@ -8,8 +8,10 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
+import checks
 import runix as r
 
 HERE = Path(__file__).resolve().parent
@@ -113,6 +115,14 @@ class Window:
         self.log = "studio"
         self.projects = {}
         self.message = tk.StringVar()
+        self.setup_status = tk.StringVar()
+        self.installing = False
+        self.setup_error = None
+        self.report = []
+        self.update_status = (
+            "Manual checks include previews. Updates are never installed automatically."
+        )
+        self.release_url = checks.RELEASES
         self.log_widget = None
         self.auto = tk.BooleanVar(value=self.lib.auto)
         if preferred:
@@ -143,14 +153,16 @@ class Window:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.draw()
         self.check(initial=True)
-        self.root.after(50, self.poll)
+        self.poll_id = self.root.after(50, self.poll)
 
     def on_error(self, kind, error, traceback):
         self.failed = True
         self.say(str(error), True)
         sys.excepthook(kind, error, traceback)
 
-    def button(self, parent, text, command, primary=False, enabled=True, active=False):
+    def button(
+        self, parent, text, command, primary=False, enabled=True, active=False, allow_busy=False
+    ):
         bg = LIME if primary else ("#dbf1e3" if active else parent["bg"])
         button = tk.Button(
             parent,
@@ -171,7 +183,7 @@ class Window:
             pady=9,
             disabledforeground="#85978c",
         )
-        if not enabled or self.busy:
+        if not enabled or (self.busy and not allow_busy):
             button.configure(state="disabled", cursor="")
         return button
 
@@ -179,7 +191,7 @@ class Window:
         self.notice.configure(fg=ERROR if error else MUTED)
         self.message.set(message)
 
-    def work(self, message, task, success, log=None, callback=None):
+    def work(self, message, task, success, log=None, callback=None, on_failure=None):
         if self.busy:
             return
         if log:
@@ -195,13 +207,26 @@ class Window:
             except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
                 self.results.put((str(exc), None))
 
-        self.success, self.callback = success, callback
+        self.success, self.callback, self.on_failure = success, callback, on_failure
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
+        if self.installing:
+            elapsed = int(time.monotonic() - self.install_started)
+            stage = self.session.install_stage
+            if self.session.cancel_install.is_set():
+                stage = "Cancelling setup"
+            self.setup_status.set(f"{stage}    {elapsed // 60}:{elapsed % 60:02d}")
         if self.busy and not self.results.empty():
             error, value = self.results.get()
             self.busy = False
+            if self.installing:
+                self.installing = False
+                self.setup_error = error
+                if not error:
+                    self.tab = "Studio"
+            if error and self.on_failure:
+                self.on_failure(error)
             self.say(error or self.success, bool(error))
             self.draw()
             if not error and self.callback:
@@ -224,7 +249,7 @@ class Window:
                 self.log_widget.insert("1.0", content)
                 self.log_widget.see("end")
                 self.log_widget.configure(state="disabled")
-        self.root.after(350, self.poll)
+        self.poll_id = self.root.after(350, self.poll)
 
     def check(self, initial=False):
         def checked(backend):
@@ -238,23 +263,31 @@ class Window:
 
     def navigate(self, tab):
         self.tab = tab
-        if tab != "Activity":
+        if tab in ("Studio", "Projects"):
             self.lib.developer = tab == "Projects"
             self.lib.save()
         if not self.busy:
             self.say("")
-        self.draw()
+        if tab == "Diagnostics" and not self.report:
+            self.refresh_report()
+        else:
+            self.draw()
 
     def draw(self):
         self.log_widget = None
         for parent in (self.nav, self.body):
             for widget in parent.winfo_children():
                 widget.destroy()
-        for tab in ("Studio", "Projects", "Activity"):
+        for tab in ("Studio", "Projects", "Activity", "Diagnostics"):
             self.button(self.nav, tab, lambda t=tab: self.navigate(t), active=self.tab == tab).pack(
                 side="left", padx=2
             )
-        {"Studio": self.studio, "Projects": self.developer, "Activity": self.activity}[self.tab]()
+        {
+            "Studio": self.studio,
+            "Projects": self.developer,
+            "Activity": self.activity,
+            "Diagnostics": self.diagnostics,
+        }[self.tab]()
 
     def row(self, title, detail, action, command, enabled=True):
         box = frame(self.body, WHITE, padx=18, pady=9)
@@ -264,9 +297,8 @@ class Window:
         label(box, detail, 10, MUTED, wraplength=510).pack(fill="x", pady=(4, 0))
 
     def link(self, url):
-        cmd = ["flatpak-spawn", "--host", f"--directory={r.HOME}"] if r.SANDBOX else []
         try:
-            subprocess.Popen([*cmd, "xdg-open", url], start_new_session=True)
+            subprocess.Popen([*r.host_command(), "xdg-open", url], start_new_session=True)
         except OSError:
             self.say("Open " + url, True)
 
@@ -347,13 +379,23 @@ class Window:
             "Flathub for your user account? This may also add the Flathub remote.",
         ):
             self.tab = "Activity"
+            self.installing = True
+            self.install_started = time.monotonic()
+            self.setup_error = None
+            self.setup_status.set("Starting setup")
+            self.session.cancel_install.clear()
+            self.session.install_stage = "Starting setup"
+            self.report = []
             self.work(
                 "Installing Vinegar and its runtime…",
                 self.session.install,
                 "Vinegar is ready. Launch Studio to finish setup.",
                 "setup",
-                lambda _: self.navigate("Studio"),
             )
+
+    def cancel_setup(self):
+        self.session.cancel_install.set()
+        self.say("Stopping the installer. Already installed components will be kept.")
 
     def launch(self, settings):
         self.work(
@@ -538,8 +580,116 @@ class Window:
             MUTED,
         ).pack(anchor="w", pady=10)
 
+    def refresh_report(self):
+        def display(report):
+            self.report = report
+            self.draw()
+
+        self.work(
+            "Checking local tools and graphics…",
+            lambda: list(checks.diagnostics()),
+            "Local checks complete.",
+            callback=display,
+        )
+
+    def copy_report(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(checks.format_report(self.report))
+        self.say("Copied the system report without activity logs.")
+
+    def check_updates(self):
+        def checked(release):
+            if release:
+                tag, preview = release
+                self.update_status = (
+                    f"{tag}{' preview' if preview else ''} is available. Open Releases to download it."
+                )
+                self.release_url = f"{checks.RELEASES}/tag/{tag}"
+            else:
+                self.update_status = "You’re up to date. No newer release or preview found."
+            self.draw()
+
+        def failed(error):
+            self.update_status = error
+
+        self.release_url = checks.RELEASES
+        self.update_status = "Checking GitHub for releases and previews…"
+        self.work("Checking GitHub…", checks.check_updates, "", callback=checked, on_failure=failed)
+
+    def diagnostics(self):
+        top = frame(self.body)
+        top.pack(fill="x", pady=(0, 10))
+        label(top, "Diagnostics", 17, bold=True).pack(side="left")
+        self.button(top, "Refresh", self.refresh_report, True).pack(side="right")
+        self.button(top, "Copy report", self.copy_report, enabled=bool(self.report)).pack(side="right")
+        updates = frame(self.body, WHITE, padx=14, pady=9)
+        updates.pack(side="bottom", fill="x", pady=(10, 0))
+        self.button(updates, "Releases ↗", lambda: self.link(self.release_url)).pack(side="right")
+        self.button(updates, "Check for updates", self.check_updates, True).pack(side="right")
+        label(updates, f"Runix {r.VERSION}", 11, bold=True).pack(fill="x")
+        label(updates, self.update_status, 10, MUTED, wraplength=395).pack(fill="x", pady=(4, 0))
+        panel = frame(self.body, WHITE, padx=12, pady=8)
+        panel.pack(fill="both", expand=True)
+        scroll = ttk.Scrollbar(panel)
+        scroll.pack(side="right", fill="y")
+        report = tk.Text(
+            panel,
+            height=8,
+            width=1,
+            wrap="word",
+            bd=0,
+            highlightthickness=0,
+            bg=WHITE,
+            fg=INK,
+            font=(FONT, 10),
+            tabs=(105, 245),
+            tabstyle="wordprocessor",
+            yscrollcommand=scroll.set,
+        )
+        report.pack(fill="both", expand=True)
+        scroll.configure(command=report.yview)
+        report.tag_configure("row", spacing1=7, spacing3=7, lmargin2=245)
+        report.tag_configure("name", font=(FONT, 10, "bold"))
+        for status, name, detail in self.report:
+            color = {"Check": ERROR, "Found": GREEN, "OK": GREEN}.get(status, MUTED)
+            report.tag_configure(status, foreground=color, font=(FONT, 10, "bold"))
+            report.insert(
+                "end",
+                status + "\t",
+                ("row", status),
+                name + "\t",
+                ("row", "name"),
+                detail + "\n",
+                "row",
+            )
+        if not self.report:
+            report.insert(
+                "end",
+                "Checking this computer…" if self.busy else "Check failed. Select Refresh to retry.",
+            )
+        report.configure(state="disabled")
+
     def activity(self):
         label(self.body, "Activity", 17, bold=True).pack(anchor="w", pady=(0, 10))
+        if self.log == "setup" and (self.installing or self.setup_error):
+            setup = frame(self.body, WHITE, padx=14, pady=12)
+            setup.pack(fill="x", pady=(0, 10))
+            if self.installing:
+                self.button(setup, "Cancel setup", self.cancel_setup, allow_busy=True).pack(
+                    side="right"
+                )
+                label(setup, "", bold=True, textvariable=self.setup_status).pack(fill="x")
+                progress = ttk.Progressbar(setup, mode="indeterminate")
+                progress.pack(fill="x", pady=(8, 0), padx=(0, 12))
+                progress.start(20)
+            else:
+                self.button(setup, "Retry setup", self.install, True).pack(side="right")
+                self.button(
+                    setup,
+                    "Install guide",
+                    lambda: self.link("https://vinegarhq.org/Vinegar/Installation.html"),
+                ).pack(side="right")
+                label(setup, self.setup_error, 10, ERROR, wraplength=430).pack(fill="x")
         bar = frame(self.body)
         bar.pack(fill="x")
 
@@ -573,9 +723,14 @@ class Window:
         ).pack(anchor="w")
 
     def close(self):
+        if self.installing:
+            if messagebox.askyesno("Cancel setup?", "Stop the installer and return to Runix?"):
+                self.cancel_setup()
+            return
         if self.busy:
             self.say("Please wait for setup or the current command to finish.", True)
             return
+        self.root.after_cancel(self.poll_id)
         self.session.stop()
         self.root.destroy()
 
@@ -587,9 +742,15 @@ def main():
     parser.add_argument("--project", help="select a trusted Rojo project")
     parser.add_argument("--install-desktop", action="store_true")
     parser.add_argument(
+        "--diagnostics", action="store_true", help="print local checks without opening a window"
+    )
+    parser.add_argument(
         "--smoke-test", action="store_true", help="open the UI briefly without launching Studio"
     )
     args = parser.parse_args()
+    if args.diagnostics:
+        print(checks.format_report(checks.diagnostics()))
+        return
     if args.install_desktop:
         print(install_desktop())
         return
