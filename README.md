@@ -33,7 +33,7 @@ If FUSE is unavailable, run `./Runix-x86_64.AppImage --appimage-extract-and-run`
 
 ## Diagnostics and updates
 
-Open **Diagnostics** for local checks of your display, available storage, GPU drivers, OpenGL, Vulkan, Vinegar, Flatpak and optional developer tools. **Refresh** reruns the checks. **Copy report** copies these results without activity logs. Review your system details before sharing them. The same checks work from a terminal without opening the window.
+Open **Diagnostics** for local checks of your display, available storage, GPU drivers, OpenGL, Vulkan, Vinegar, Flatpak and optional developer tools. **Refresh** reruns the checks. **Copy report** copies these results without activity logs. Review your system details before sharing them. The same automatic checks work from a terminal without opening the window.
 
 ```sh
 ./Runix-x86_64.AppImage --diagnostics
@@ -42,6 +42,12 @@ Open **Diagnostics** for local checks of your display, available storage, GPU dr
 The graphics checks use the host's `glxinfo -B` and `vulkaninfo --summary`. **Unknown** means Runix could not confirm support. Install Mesa utilities and Vulkan tools for your distribution and retry from a graphical session. A software renderer or an OpenGL version below [Vinegar’s 4.4 minimum](https://vinegarhq.org/Vinegar/Installation.html) deserves a driver check. These probes cannot guarantee Studio will run.
 
 **Check for updates** contacts GitHub only when you click it. It checks published releases including previews and sends no diagnostic report. **Releases** opens the download page in your browser. Runix never downloads or applies its own updates automatically. To upgrade the AppImage, close Runix, replace the old file at the same path and allow execution again.
+
+### Test Studio on your desktop (0.3.0 development builds)
+
+The development build reports the host distribution, package type and desktop registrations for browser and Studio sign-in links. These checks use `xdg-mime` without opening a link or accessing your account. A registered handler alone cannot verify sign-in.
+
+Choose **Diagnostics → Studio test** to check sign-in, graphics, saving and reopening a local file. With Rojo installed, you can also test live changes on a temporary place. **Copy report** includes the results you mark as passed or failed. Runix keeps your observations in memory until you quit. See the [desktop test guide](docs/compatibility.md) for the procedure and coverage.
 
 ## Other packages
 
@@ -102,6 +108,8 @@ TEST_WINDOW=1 xvfb-run -a python3 -m unittest -v test_window
 TEST_ROJO=/absolute/path/to/rojo python3 -m unittest -v test_runix
 ```
 
+To exercise live sync, install the test-only Python packages `msgpack` and `websocket-client`, then set `TEST_ROJO_SYNC=1` alongside `TEST_ROJO` using Rojo 7.7.1. The test builds a sample, reads the initial block color and checks two color changes over the local Rojo WebSocket. It substitutes a harmless executable for Vinegar.
+
 Build on x86-64 Linux with Bash, curl, GNU tar, zstd, squashfs-tools and Flatpak. The build verifies pinned SHA-256 hashes for [Python Build Standalone](https://github.com/astral-sh/python-build-standalone) and the [AppImage runtime](https://github.com/AppImage/type2-runtime). Bundled Python dependency notices are in `python/licenses` inside the packages.
 
 ```sh
@@ -109,7 +117,7 @@ packaging/build.sh --flatpak
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
-Omit `--flatpak` to build only the AppImage. GitHub Actions runs the tests and packages on pushes to main and pull requests. Pushing an annotated version tag matching `runix.VERSION`, such as `v0.2.0`, publishes a GitHub prerelease with both packages, checksums and the tag annotation as release notes. Update the version in `default.nix` at the same time.
+Omit `--flatpak` to build only the AppImage. GitHub Actions tests the code, builds both packages and checks the AppImage in Ubuntu, Fedora and Arch containers on pushes to main and pull requests. For releases, set the numeric version in both `runix.py` and `default.nix`. Pushing a matching annotated version tag, such as `v0.2.0`, publishes a GitHub prerelease after these checks pass. The release includes both packages, checksums and the tag annotation as release notes.
 
 Before promoting a stable release, verify first-time sign-in, place opening, graphics and plugin sync on multiple Linux distributions with real desktop sessions.
 

@@ -168,6 +168,121 @@ esac""",
                 with socket.create_connection(listener.getsockname(), timeout=1):
                     pass
 
+    def test_sample_leaves_other_projects_alone(self):
+        project = self.project()
+        self.session.serving = project
+        with patch.object(self.session, "running", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "Stop"):
+                self.session.start_sample()
+            with self.assertRaisesRegex(RuntimeError, "test place"):
+                self.session.change_sample()
+            self.assertEqual(self.session.serving, project)
+            self.assertFalse((project / "block.model.json").exists())
+
+    def test_sample_cleans_up_failed_build(self):
+        self.tool("rojo", "exit 1")
+        self.session.backend = [self.fake_vinegar()]
+        with patch.object(r, "SANDBOX", True), self.assertRaisesRegex(RuntimeError, "exited"):
+            self.session.start_sample()
+        self.assertIsNone(self.session.sample)
+        self.assertFalse(any((self.home / "Runix/Places").iterdir()))
+
+    def test_sample_resolves_rokit_without_changing_project_cli(self):
+        shim = self.home / ".rokit/bin/rojo"
+        shim.parent.mkdir(parents=True)
+        shim.touch(mode=0o755)
+        link = self.home / ".local/bin/rojo"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(shim)
+        with self.assertRaisesRegex(RuntimeError, "Install Rojo 7"):
+            self.session.rojo(sample=True)
+        storage = self.home / ".rokit/tool-storage/rojo-rbx/rojo"
+        for version in ("7.9.0", "7.10.0", "7.11.0-rc1", "8.0.0"):
+            (storage / version).mkdir(parents=True)
+            (storage / version / "rojo").touch(mode=0o755)
+        self.assertEqual(self.session.rojo(sample=True), str(storage / "7.10.0/rojo"))
+        self.assertEqual(self.session.rojo(), str(link))
+
+    @unittest.skipUnless(os.getenv("TEST_ROJO"), "set TEST_ROJO to a standalone Rojo executable")
+    def test_sample_stops_server_on_launch_failure(self):
+        self.session.backend = [self.fake_vinegar()]
+        (self.bin / "rojo").symlink_to(os.environ["TEST_ROJO"])
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        servers = []
+
+        def fail_launch(place):
+            self.assertTrue(place.is_file())
+            servers.append(self.session.server)
+            raise OSError("launch failed")
+
+        with (
+            patch.object(r, "PORT", port),
+            patch.object(self.session, "launch", side_effect=fail_launch),
+            self.assertRaisesRegex(OSError, "launch failed"),
+        ):
+            self.session.start_sample()
+        self.assertIsNotNone(servers[0].poll())
+        self.assertFalse(any(self.session.cache.glob(".runix-test-*")))
+        self.assertIsNone(self.session.sample)
+
+    @unittest.skipUnless(
+        os.getenv("TEST_ROJO_SYNC") == "1", "requires Rojo, msgpack and websocket-client"
+    )
+    def test_live_sample_sync(self):
+        from http.client import HTTPConnection
+
+        import msgpack
+        import websocket
+
+        (self.bin / "rojo").symlink_to(os.environ["TEST_ROJO"])
+        self.session.backend = [self.fake_vinegar()]
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        def get(path):
+            client = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                client.request("GET", "/api/" + path)
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                return msgpack.unpackb(response.read(), raw=False)
+            finally:
+                client.close()
+
+        with patch.object(r, "PORT", port):
+            self.session.start_sample()
+            folder = Path(self.session.sample.name)
+            self.assertEqual(self.session.studios[0].wait(timeout=3), 0)
+            self.assertIn("RunixBlock", (folder / "place/Runix Test.rbxlx").read_text())
+            info = get("rojo")
+            snapshot = get("read/" + info["rootInstanceId"])
+            self.assertEqual(snapshot["sessionId"], info["sessionId"])
+            (block,) = (v for v in snapshot["instances"].values() if v["Name"] == "RunixBlock")
+            self.assertEqual(block["Properties"]["Color"]["Color3"], [0, 0, 1])
+            # Follow the same snapshot cursor and binary update stream as the Rojo 7.7 plugin.
+            stream = websocket.create_connection(
+                f"ws://127.0.0.1:{port}/api/socket/{snapshot['messageCursor']}",
+                timeout=5,
+                suppress_origin=True,
+                http_no_proxy=["127.0.0.1"],
+            )
+            try:
+                for color in ([0, 1, 0], [0, 0, 1]):
+                    self.session.change_sample()
+                    packet = msgpack.unpackb(stream.recv(), raw=False)
+                    self.assertEqual(packet["sessionId"], info["sessionId"])
+                    self.assertEqual(packet["packetType"], "messages")
+                    (update,) = packet["body"]["messages"][0]["updated"]
+                    self.assertEqual(update["id"], block["Id"])
+                    self.assertEqual(update["changedProperties"]["Color"]["Color3"], color)
+            finally:
+                stream.close()
+            self.session.stop()
+            self.assertFalse(folder.exists())
+
     def test_missing_lint_tools(self):
         with self.assertRaisesRegex(RuntimeError, "selene missing, stylua missing"):
             self.session.lint(self.project())

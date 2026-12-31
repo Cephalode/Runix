@@ -1,6 +1,7 @@
 """Exercise the desktop controls on a virtual X display."""
 
 import os
+import socket
 import tempfile
 import time
 import unittest
@@ -33,6 +34,7 @@ class WindowTest(unittest.TestCase):
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
         self.session = runix.Session(self.home / "cache")
+        self.addCleanup(self.session.stop)
         self.library = runix.Library(self.home)
         for ctx in (
             patch.object(runix, "Session", return_value=self.session),
@@ -133,3 +135,52 @@ class WindowTest(unittest.TestCase):
         self.click("Activity")
         self.click("Build & lint")
         self.assertEqual(self.app.log, "task")
+
+    def test_studio_observations_are_explicit(self):
+        report = [("Found", "Studio login", "Handler registered")]
+        with patch.object(checks, "diagnostics", return_value=report):
+            self.click("Diagnostics")
+            self.click("Studio test")
+            self.click("Copy report")
+            self.assertEqual(self.root.clipboard_get(), checks.format_report(report))
+            self.session.launch.assert_not_called()
+            with patch.object(self.app, "link") as link:
+                self.click("Setup guide")
+                link.assert_called_once_with(launcher.ROJO_GUIDE)
+            self.app.observations["Graphics"].set("Passed")
+            self.app.observations["Sign-in"].set("Failed")
+            self.click("Back")
+            self.click("Refresh")
+            self.click("Copy report")
+            copied = self.root.clipboard_get()
+            self.assertIn("Graphics • Passed • Reported by tester", copied)
+            self.assertIn("Sign-in • Failed • Reported by tester", copied)
+            self.assertNotIn("Rojo sync", copied)
+            self.assertFalse(self.library.file.exists())
+
+    @unittest.skipUnless(os.getenv("TEST_ROJO"), "set TEST_ROJO to exercise the sample controls")
+    def test_studio_sample_controls(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        self.session.backend = ["fake-vinegar"]
+        with (
+            patch.object(runix, "PORT", port),
+            patch.object(runix, "executable", return_value=os.environ["TEST_ROJO"]),
+            patch.object(checks, "diagnostics", return_value=[("Info", "Display", "X11")]),
+        ):
+            self.click("Diagnostics")
+            self.click("Studio test")
+            self.click("Open sample")
+            place = self.session.launch.call_args.args[0]
+            self.assertTrue(place.is_file())
+            self.click("Turn green")
+            self.assertTrue(self.session.sample_green)
+            self.click("Projects")
+            self.click("Studio test")
+            self.click("Turn blue")
+            self.assertFalse(self.session.sample_green)
+            self.click("Stop test")
+            self.assertFalse(self.session.running())
+            self.assertFalse(place.exists())
+            self.assertEqual(self.app.observations["Rojo sync"].get(), "Untested")

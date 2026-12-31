@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0-dev"
 NAME = "Runix"
 APP_ID = "io.github.Cephalode.Runix"
 VINEGAR_ID = "org.vinegarhq.Vinegar"
@@ -175,6 +175,8 @@ class Session:
         self.backend = []
         self.server = None
         self.serving = None
+        self.sample = None
+        self.sample_green = False
         self.studios = []
         self.cancel_install = threading.Event()
         self.install_stage = ""
@@ -266,20 +268,37 @@ class Session:
                     pass
                 self.server.wait()
         self.server = self.serving = None
+        if self.sample:
+            self.sample.cleanup()
+            self.sample = None
 
     @staticmethod
-    def rojo():
+    def rojo(*, sample=False):
         exe = executable("rojo")
         if not exe:
             raise RuntimeError("Install the Rojo CLI to use project tools.")
+        if sample and Path(exe).resolve() == (HOME / ".rokit/bin/rojo").resolve():
+            # The disposable project has no Rokit manifest. Never fetch tools or
+            # change the version selected by Rokit for the user's own projects.
+            storage = HOME / ".rokit/tool-storage/rojo-rbx/rojo"
+            installed = {
+                tuple(map(int, path.parent.name.split("."))): path
+                for path in storage.glob("7.*/rojo")
+                if re.fullmatch(r"7\.\d+\.\d+", path.parent.name)
+                and path.is_file()
+                and os.access(path, os.X_OK)
+            }
+            if not installed:
+                raise RuntimeError("Install Rojo 7 with Rokit or use a standalone CLI for the sample.")
+            return str(installed[max(installed)])
         return exe
 
-    def serve(self, project):
+    def serve(self, project, *, exe=None):
         if self.running():
             if project == self.serving:
                 return
             raise RuntimeError("Stop the current Rojo server before switching projects.")
-        exe = self.rojo()
+        exe = exe or self.rojo()
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
@@ -332,6 +351,48 @@ class Session:
             if not already_running:
                 self.stop()
             raise
+
+    @staticmethod
+    def write_block(project, green):
+        properties = {"Anchored": True, "Size": [16, 4, 16], "Color": [0, 1, 0] if green else [0, 0, 1]}
+        model = {"ClassName": "Part", "Properties": properties}
+        with tempfile.NamedTemporaryFile("w", dir=project, delete=False) as output:
+            json.dump(model, output)
+        os.replace(output.name, project / "block.model.json")
+
+    def start_sample(self):
+        if self.running():
+            raise RuntimeError("Stop the current Rojo server before testing sync.")
+        if not self.backend:
+            raise RuntimeError("Set up Vinegar on the Studio tab first.")
+        rojo = self.rojo(sample=True)
+        self.stop()
+        base = HOME / "Runix/Places" if SANDBOX else self.cache
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Keep disposable projects out of the user's project discovery scan.
+        self.sample = tempfile.TemporaryDirectory(prefix=".runix-test-", dir=base)
+        try:
+            project = Path(self.sample.name) / "Runix Test"
+            project.mkdir()
+            workspace = {"$className": "Workspace", "RunixBlock": {"$path": "block.model.json"}}
+            tree = {"$className": "DataModel", "Workspace": workspace}
+            (project / PROJECT).write_text(json.dumps({"name": "Runix Test", "tree": tree}))
+            self.sample_green = False
+            self.write_block(project, False)
+            place = project.parent / "place" / "Runix Test.rbxlx"
+            place.parent.mkdir()
+            self.run([rojo, "build", "-o", str(place)], project)
+            self.serve(project, exe=rojo)
+            self.launch(place)
+        except Exception:
+            self.stop()
+            raise
+
+    def change_sample(self):
+        if not self.sample or not self.running():
+            raise RuntimeError("Open the test place first.")
+        self.write_block(self.serving, not self.sample_green)
+        self.sample_green = not self.sample_green
 
     def lint(self, project):
         self.log("task").write_text("")

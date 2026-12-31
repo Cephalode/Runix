@@ -33,7 +33,10 @@ def latest_release(data):
     if not releases:
         raise ValueError("No published versions")
     newest = max(releases)
-    return releases[newest] if newest > tuple(map(int, r.VERSION.split("."))) else None
+    current = tuple(map(int, r.VERSION.removesuffix("-dev").split(".")))
+    if newest > current or (newest == current and r.VERSION.endswith("-dev")):
+        return releases[newest]
+    return None
 
 
 def check_updates():
@@ -117,16 +120,53 @@ def graphics():
         yield "Unknown", "Vulkan", "Install vulkan-tools and check the driver to verify Vulkan support."
 
 
+def distribution():
+    if r.SANDBOX:
+        # The runtime's /etc/os-release describes Freedesktop, not the user's desktop.
+        release = probe("cat", "/etc/os-release")
+        name = re.search(r"^PRETTY_NAME=(.+)$", release, re.MULTILINE)
+        return name[1].strip("\"'") if name else "Unknown host"
+    try:
+        return platform.freedesktop_os_release()["PRETTY_NAME"]
+    except OSError:
+        return "Unknown distribution"
+
+
+def package():
+    if r.SANDBOX:
+        return "Flatpak"
+    if os.getenv("RUNIX_NIX"):
+        return "Nix"
+    return "AppImage" if os.getenv("APPIMAGE") else "Source"
+
+
+def sign_in():
+    for name, scheme, hint in (
+        ("Browser", "https", "Check your default browser."),
+        ("Studio login", "roblox-studio-auth", "Check Vinegar’s desktop integration."),
+    ):
+        handler = probe("xdg-mime", "query", "default", f"x-scheme-handler/{scheme}")
+        if (
+            scheme == "roblox-studio-auth"
+            and handler.endswith(".desktop")
+            and "vinegar" not in handler.lower()
+        ):
+            yield "Check", name, "A different app may handle Studio sign-in. Check your link settings."
+        elif handler.endswith(".desktop"):
+            yield "Found", name, f"Handler registered for {scheme} links."
+        else:
+            yield "Unknown", name, f"Could not confirm a {scheme} handler. {hint}"
+
+
 def diagnostics():
     arch = platform.machine()
-    yield "OK" if arch == "x86_64" else "Check", "System", f"Linux {platform.release()} · {arch}"
+    yield "OK" if arch == "x86_64" else "Check", "System", f"{distribution()} · {arch}"
+    yield "Info", "Runix package", f"{package()} · Linux {platform.release()}"
+    wayland = os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"
     if os.getenv("DISPLAY"):
-        mode = (
-            "XWayland"
-            if os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"
-            else "X11"
-        )
-        yield "OK", "Display", mode
+        yield "Info", "Display", "XWayland" if wayland else "X11"
+    elif wayland:
+        yield "Check", "Display", "Wayland without an X display. Enable XWayland."
     else:
         yield "Check", "Display", "No X display. Enable X11 or XWayland."
     drivers = set()
@@ -151,6 +191,7 @@ def diagnostics():
         yield "Check", "Flatpak", "Host service unavailable. Check the Flatpak session helper."
     else:
         yield "Optional" if backend else "Check", "Flatpak", "Missing. Needed for guided installation."
+    yield from sign_in()
     yield from graphics()
     for tool in ("rojo", "selene", "stylua"):
         found = bool(r.executable(tool))

@@ -19,6 +19,7 @@ BG, INK, MUTED, WHITE = "#f2f4f0", "#122e29", "#526860", "#ffffff"
 GREEN, LIME, DARK, LINE = "#116b51", "#bdf58a", "#103d34", "#dbe3dc"
 ERROR = "#aa3927"
 FONT = "DejaVu Sans"
+ROJO_GUIDE = "https://rojo.space/docs/v7/getting-started/installation/"
 
 
 def install_desktop():
@@ -119,6 +120,10 @@ class Window:
         self.installing = False
         self.setup_error = None
         self.report = []
+        self.observations = {
+            name: tk.StringVar(value="Untested")
+            for name in ("Sign-in", "Graphics", "Save and reopen", "Rojo sync")
+        }
         self.update_status = (
             "Manual checks include previews. Updates are never installed automatically."
         )
@@ -278,8 +283,9 @@ class Window:
         for parent in (self.nav, self.body):
             for widget in parent.winfo_children():
                 widget.destroy()
+        active = "Diagnostics" if self.tab == "Studio test" else self.tab
         for tab in ("Studio", "Projects", "Activity", "Diagnostics"):
-            self.button(self.nav, tab, lambda t=tab: self.navigate(t), active=self.tab == tab).pack(
+            self.button(self.nav, tab, lambda t=tab: self.navigate(t), active=active == tab).pack(
                 side="left", padx=2
             )
         {
@@ -287,6 +293,7 @@ class Window:
             "Projects": self.developer,
             "Activity": self.activity,
             "Diagnostics": self.diagnostics,
+            "Studio test": self.studio_test,
         }[self.tab]()
 
     def row(self, title, detail, action, command, enabled=True):
@@ -495,7 +502,7 @@ class Window:
             "Open with Rojo",
             lambda: self.start(project),
             True,
-            enabled and bool(self.session.backend),
+            enabled and bool(self.session.backend) and not self.session.sample,
         ).pack(side="left")
         self.button(
             controls,
@@ -509,7 +516,7 @@ class Window:
             ),
             enabled=enabled,
         ).pack(side="left")
-        if running:
+        if running and not self.session.sample:
             self.button(
                 controls,
                 "Restart Rojo",
@@ -549,7 +556,14 @@ class Window:
                 "Set up Studio",
                 lambda: self.navigate("Studio"),
             )
-        if available:
+        if self.session.sample:
+            self.row(
+                "Rojo test in progress",
+                "Disconnect the plugin and stop the test before opening another project.",
+                "Studio test",
+                lambda: self.navigate("Studio test"),
+            )
+        elif available:
             detail = (
                 f"Serving {self.session.serving.name} on localhost:{r.PORT}" if running else "Stopped"
             )
@@ -571,7 +585,7 @@ class Window:
             if available
             else "Install the CLI and Studio plugin, then reopen Projects.",
             "Setup guide",
-            lambda: self.link("https://rojo.space/docs/v7/getting-started/installation/"),
+            lambda: self.link(ROJO_GUIDE),
         )
         label(
             self.body,
@@ -594,7 +608,12 @@ class Window:
 
     def copy_report(self):
         self.root.clipboard_clear()
-        self.root.clipboard_append(checks.format_report(self.report))
+        manual = [
+            (value.get(), name, "Reported by tester")
+            for name, value in self.observations.items()
+            if value.get() != "Untested"
+        ]
+        self.root.clipboard_append(checks.format_report(self.report + manual))
         self.say("Copied the system report without activity logs.")
 
     def check_updates(self):
@@ -616,12 +635,101 @@ class Window:
         self.update_status = "Checking GitHub for releases and previews…"
         self.work("Checking GitHub…", checks.check_updates, "", callback=checked, on_failure=failed)
 
+    def studio_test(self):
+        top = frame(self.body)
+        top.pack(fill="x", pady=(0, 10))
+        label(top, "Studio test", 17, bold=True).pack(side="left")
+        self.button(top, "Copy report", self.copy_report, True, enabled=bool(self.report)).pack(
+            side="right"
+        )
+        self.button(top, "Back", lambda: self.navigate("Diagnostics")).pack(side="right")
+        ready = bool(self.session.backend)
+        self.row(
+            "1   Sign in and check graphics",
+            "Sign in through Studio or your browser. Create a blank place and move the camera. Check for flicker or missing objects.",
+            "Launch Studio" if ready else "Set up Studio",
+            (lambda: self.launch(False)) if ready else (lambda: self.navigate("Studio")),
+        )
+        box = frame(self.body, WHITE, padx=18, pady=9)
+        box.pack(fill="x", pady=(0, 2))
+        label(box, "2   Save and reopen", 11, bold=True).pack(fill="x")
+        label(
+            box,
+            "Insert a part. Save to a new local file, close the place, then reopen the file and check that the part is still there.",
+            10,
+            MUTED,
+            wraplength=650,
+        ).pack(fill="x", pady=(4, 0))
+        if self.session.sample:
+            color = "blue" if self.session.sample_green else "green"
+            self.row(
+                "3   Check live sync in Runix Test only",
+                f"Connect the Rojo plugin to localhost:{r.PORT} in the sample. Select RunixBlock and press F. Change its color here and check Studio.",
+                f"Turn {color}",
+                self.change_sample,
+            )
+            self.row(
+                "Finish the test",
+                "Disconnect the plugin and close the sample before stopping. Stop removes the temporary files.",
+                "Stop test",
+                lambda: self.work("Stopping Rojo…", self.session.stop, "Test files removed."),
+            )
+        elif self.session.running():
+            self.row(
+                "3   Optional Rojo sync",
+                "Stop the current server in Projects before opening the test place.",
+                "Projects",
+                lambda: self.navigate("Projects"),
+            )
+        elif not r.executable("rojo"):
+            self.row(
+                "3   Optional Rojo sync",
+                "Install the Rojo CLI and Studio plugin, then return here to try a temporary sample.",
+                "Setup guide",
+                lambda: self.link(ROJO_GUIDE),
+            )
+        else:
+            self.row(
+                "3   Optional Rojo sync",
+                "Close other places first. Open a temporary place with a blue block. Connect the Rojo plugin only in Runix Test.",
+                "Open sample",
+                lambda: self.work(
+                    "Building the sample…",
+                    self.session.start_sample,
+                    "Connect in Runix Test only.",
+                    "task",
+                ),
+                ready,
+            )
+        label(
+            self.body, "Your observations  •  Included in copied reports until you quit", 10, MUTED
+        ).pack(anchor="w", pady=(14, 6))
+        results = frame(self.body)
+        results.pack(fill="x")
+        for name, value in self.observations.items():
+            box = frame(results)
+            box.pack(side="left", fill="x", expand=True)
+            label(box, name, 10, bold=True).pack(anchor="w")
+            ttk.Combobox(
+                box,
+                state="readonly",
+                width=13,
+                textvariable=value,
+                values=("Untested", "Passed", "Failed"),
+            ).pack(anchor="w", pady=4)
+
+    def change_sample(self):
+        self.session.change_sample()
+        self.draw()
+        self.say("Sample file changed. Check the block in Studio.")
+
     def diagnostics(self):
         top = frame(self.body)
         top.pack(fill="x", pady=(0, 10))
         label(top, "Diagnostics", 17, bold=True).pack(side="left")
         self.button(top, "Refresh", self.refresh_report, True).pack(side="right")
         self.button(top, "Copy report", self.copy_report, enabled=bool(self.report)).pack(side="right")
+        self.button(top, "Studio test", lambda: self.navigate("Studio test")).pack(side="right")
         updates = frame(self.body, WHITE, padx=14, pady=9)
         updates.pack(side="bottom", fill="x", pady=(10, 0))
         self.button(updates, "Releases ↗", lambda: self.link(self.release_url)).pack(side="right")

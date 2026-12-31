@@ -1,0 +1,34 @@
+name: Desktop compatibility report
+description: Share a successful Runix setup or a failure on a Linux desktop.
+title: "[Compatibility] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Remove personal details. Never include passwords, sign-in links, cookies, tokens, or private project files.
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Starting configuration
+      options:
+        - Fresh user profile without Vinegar
+        - Existing Vinegar installation
+        - Upgrading Runix
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: System and observations
+      description: Use Diagnostics → Studio test, record your results, then select Copy report. Review the text before pasting it. If Runix cannot open, include the package, version, distribution, display session and GPU.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened?
+      description: Describe which steps you tried, what worked and where you got stuck. Mention the desktop environment, Vinegar and Studio versions, and any workaround if known. Include Rojo versions if relevant.
+    validations:
+      required: true

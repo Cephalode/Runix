@@ -4,7 +4,7 @@ let
   tools = [ pkgs.xdg-utils pkgs.mesa-demos pkgs.vulkan-tools ] ++ pkgs.lib.optional withVinegar pkgs.vinegar;
 in pkgs.stdenvNoCC.mkDerivation {
   pname = "runix";
-  version = "0.2.0";
+  version = "0.3.0-dev";
   src = pkgs.lib.fileset.toSource {
     root = ./.;
     fileset = pkgs.lib.fileset.unions [ ./launcher.py ./runix.py ./checks.py ./icon.png ./LICENSE ./runix.desktop ];

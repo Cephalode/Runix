@@ -18,7 +18,12 @@ mkdir "$HOME"
 cd "$HOME"
 app=/artifacts/Runix-x86_64.AppImage
 "$app" --appimage-extract-and-run --version
-"$app" --appimage-extract-and-run --diagnostics
+"$app" --appimage-extract-and-run --diagnostics > report.txt
+cat report.txt
+. /etc/os-release
+grep -F "$PRETTY_NAME" report.txt
+grep -F "Runix package • Info • AppImage" report.txt
+grep -F "Display • Info • X11" report.txt
 "$app" --appimage-extract-and-run --smoke-test
 "$app" --appimage-extract-and-run --install-desktop
 id=io.github.Cephalode.Runix
